@@ -20,7 +20,7 @@ then
   EXISTING_USER=$(getent passwd $PUID | awk -F ":" '{ print $1 }')
   if [[ -z $EXISTING_USER ]]
   then
-    echo "User does not exist, adding $EXISTING_USER"
+    echo "User does not exist, adding $DEFAULT_USER"
     adduser -u "$PUID" --ingroup $DEFAULT_GROUP --disabled-password $DEFAULT_USER
   else
     echo "User already exists, re-using user $EXISTING_USER"
@@ -38,5 +38,5 @@ then
   exec su $DEFAULT_USER -s /bin/sh -c "python start.py --nolaunch --datadir /config"
 else
   echo "Starting medusa as root"
-  python start.py --nolaunch --datadir /config
+  exec python start.py --nolaunch --datadir /config
 fi
