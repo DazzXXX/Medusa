@@ -16,6 +16,7 @@ from medusa.helper.common import convert_size, try_int
 from medusa.logger.adapters.style import BraceAdapter
 from medusa.movies.releases import evaluate_release, normalize_imdb_id, parse_release
 from medusa.providers.generic_provider import GenericProvider
+from medusa.providers.nzb.newznab import NewznabProvider
 
 from six.moves.urllib.parse import urljoin
 
@@ -24,7 +25,8 @@ log.logger.addHandler(logging.NullHandler())
 
 # Newznab/Torznab standard movie category; used when caps lists no movie categories.
 DEFAULT_MOVIE_CATEGORIES = ('2000',)
-_SECRET_PARAMS_RE = re.compile(r'(?i)([?&](?:apikey|api_key|passkey|r|i)=)[^&]*')
+# Beyond the TV cache's apikey rule: other credential parameters used by indexers and trackers.
+_SECRET_PARAMS_RE = re.compile(r'(?i)([?&](?:api_key|passkey|r|i)=)[^&]*')
 
 OK = 'ok'
 UNSUPPORTED = 'unsupported'
@@ -76,8 +78,13 @@ class ProviderError(Exception):
 
 
 def redact_url(url):
-    """Remove API keys and passkeys so a URL can be stored or shown."""
-    return _SECRET_PARAMS_RE.sub(r'\1', url or '')
+    """Remove API keys and passkeys so a URL can be stored or shown.
+
+    Starts from the TV cache identifier convention (``NewznabProvider.IDENTIFIER_REGEX``,
+    which blanks ``apikey``) and also blanks the other credential parameters, because the
+    movie release ID is returned to the web UI.
+    """
+    return _SECRET_PARAMS_RE.sub(r'\1', NewznabProvider.IDENTIFIER_REGEX.sub('apikey=', url or ''))
 
 
 def is_movie_capable(provider):
@@ -119,7 +126,9 @@ def get_capabilities(provider):
             return element if element is not None and element.get('available') == 'yes' else None
 
         movie = available('movie-search')
-        params = tuple(param.strip().lower() for param in (movie.get('supportedparams') or 'q').split(',') if param.strip()) if movie else ()
+        # Newznab's caps example omits supportedParams; its t=movie always accepts q and imdbid.
+        supported = (movie.get('supportedparams') or 'q,imdbid') if movie else ''
+        params = tuple(param.strip().lower() for param in supported.split(',') if param.strip())
         categories = []
         for category in html('category'):
             if 'movie' in category.get('name', '').lower() and category.get('id'):
@@ -144,7 +153,13 @@ def _queries(movie, caps):
 
 
 def parse_results(text):
-    """Parse RSS items, keeping indexer IDs and seed counts as evidence."""
+    """Parse RSS items, keeping indexer IDs and seed counts as evidence.
+
+    The providers' own ``parse`` methods are not reused: they return only title, link,
+    size and pubdate (plus seeders for Torznab) and drop the ``imdb``/``tmdbid`` attributes
+    and GUID that movie identity matching needs. Item handling otherwise follows them:
+    html5lib parsing, enclosure URL before ``<link>``, ``size`` attribute before ``<size>``.
+    """
     items = []
     with BS4Parser(text, 'html5lib') as html:
         for item in html('item'):

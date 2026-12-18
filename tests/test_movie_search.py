@@ -31,16 +31,18 @@ def caps(movie='q,imdbid,tmdbid', general=True, movie_categories=True):
             '<categories>{2}<category id="5000" name="TV"/></categories></caps>').format('yes' if general else 'no', movie_search, categories)
 
 
-def item(title, guid='https://indexer.test/details/1', link='https://indexer.test/getnzb/1.nzb?apikey=secret-key', **attrs):
+def item(title, guid='https://indexer.test/details/1', link='https://indexer.test/getnzb/1.nzb?apikey=secret-key', namespace='newznab', **attrs):
+    """Render an RSS item; extended attributes use ``newznab:attr`` or, for Torznab, ``torznab:attr``."""
     attrs.setdefault('size', '8000000000')
-    rendered = ''.join('<newznab:attr name="{0}" value="{1}"/>'.format(key, value) for key, value in attrs.items())
+    rendered = ''.join('<{0}:attr name="{1}" value="{2}"/>'.format(namespace, key, value) for key, value in attrs.items())
     return ('<item><title>{0}</title><guid isPermaLink="true">{1}</guid><link>{2}</link>'
             '<pubDate>Sat, 01 Jun 2024 10:00:00 +0000</pubDate><enclosure url="{2}" length="1" type="application/x-nzb"/>'
             '{3}</item>').format(title, guid, link.replace('&', '&amp;'), rendered)
 
 
 def feed(*items):
-    return ('<?xml version="1.0"?><rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">'
+    return ('<?xml version="1.0"?><rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"'
+            ' xmlns:torznab="http://torznab.com/schemas/2015/feed">'
             '<channel>{0}</channel></rss>').format(''.join(items))
 
 
@@ -98,9 +100,10 @@ def test_empty_id_query_falls_back_to_title(newznab, requests_mock):
 
 
 def test_tmdb_query_when_movie_has_no_imdb_id(torznab, requests_mock):
+    """Query by TMDB ID, a Jackett/Prowlarr extension used only when caps advertises it."""
     movie = Movie(id='m2', metadata=MovieMetadata(tmdb_id=550, title='Fight Club', year=1999), quality=FIGHT_CLUB.quality)
     api_responses(requests_mock, TORZNAB_URL, caps(movie='q,tmdbid'), feed(item(
-        'Fight.Club.1999.1080p.BluRay.x264-GRP', link='magnet:?xt=urn:btih:abc', tmdbid='550', seeders='12', peers='15')))
+        'Fight.Club.1999.1080p.BluRay.x264-GRP', link='magnet:?xt=urn:btih:abc', namespace='torznab', tmdbid='550', seeders='12', peers='15')))
 
     candidates, report = search.search_provider(torznab, movie)
 
@@ -166,7 +169,7 @@ def test_unsupported_providers_are_reported(newznab, requests_mock):
 def test_search_movie_ranks_across_providers(newznab, torznab, requests_mock):
     api_responses(requests_mock, NZB_URL, caps(), feed(
         item('Fight.Club.1999.720p.BluRay.x264-GRP'), item('Fight.Club.2025.1080p.BluRay.x264-GRP')))
-    api_responses(requests_mock, TORZNAB_URL, caps(), feed(item('Fight.Club.1999.1080p.BluRay.x264-GRP', link='magnet:?xt=urn:btih:abc')))
+    api_responses(requests_mock, TORZNAB_URL, caps(), feed(item('Fight.Club.1999.1080p.BluRay.x264-GRP', link='magnet:?xt=urn:btih:abc', namespace='torznab')))
 
     candidates, reports = search.search_movie(FIGHT_CLUB, providers=[newznab, torznab])
 
@@ -200,7 +203,7 @@ def test_link_only_items_and_unusable_items(newznab, requests_mock):
 
 def test_parse_failure_is_isolated_to_one_provider(newznab, torznab, requests_mock, monkeypatch):
     api_responses(requests_mock, NZB_URL, caps(), feed(item('Fight.Club.1999.1080p.BluRay.x264-GRP')))
-    api_responses(requests_mock, TORZNAB_URL, caps(), feed(item('Fight.Club.1999.1080p.BluRay.x264-GRP', link='magnet:?xt=urn:btih:abc')))
+    api_responses(requests_mock, TORZNAB_URL, caps(), feed(item('Fight.Club.1999.1080p.BluRay.x264-GRP', link='magnet:?xt=urn:btih:abc', namespace='torznab')))
     real_parse = search.parse_results
     calls = []
 
@@ -216,3 +219,34 @@ def test_parse_failure_is_isolated_to_one_provider(newznab, torznab, requests_mo
     assert [(report.status, report.message) for report in reports] == [
         (search.ERROR, 'Provider response could not be parsed'), (search.OK, '1 results')]
     assert [candidate.provider_name for candidate in candidates] == ['Test Jackett']
+
+
+def test_torznab_imdb_attribute_and_seeders(torznab, requests_mock):
+    """Torznab 1.3 result attributes: imdb, seeders and peers in the torznab namespace."""
+    api_responses(requests_mock, TORZNAB_URL, caps(movie='q,imdbid'), feed(item(
+        'Fight.Club.1999.1080p.BluRay.x264-GRP', link='magnet:?xt=urn:btih:abc', namespace='torznab',
+        imdb='0137523', seeders='7', peers='9')))
+
+    candidates, _ = search.search_provider(torznab, FIGHT_CLUB)
+
+    assert queries(requests_mock)[1] == {'t': 'movie', 'cat': '2000,2030', 'imdbid': '0137523', 'apikey': 'jackett-key'}
+    assert (candidates[0].imdb_id, candidates[0].seeders, candidates[0].leechers, candidates[0].decision.status) == (
+        'tt0137523', 7, 2, ACCEPTED)
+
+
+def test_movie_search_without_supported_params_uses_standard_imdbid(newznab, requests_mock):
+    """Newznab's caps example lists <movie-search> without supportedParams; t=movie accepts imdbid."""
+    bare_caps = caps().replace('<movie-search available="yes" supportedParams="q,imdbid,tmdbid"/>', '<movie-search available="yes"/>')
+    api_responses(requests_mock, NZB_URL, bare_caps, feed(item('Fight.Club.1999.1080p.BluRay.x264-GRP')))
+
+    search.search_provider(newznab, FIGHT_CLUB)
+
+    assert queries(requests_mock)[1]['imdbid'] == '0137523'
+
+
+def test_no_enabled_providers(monkeypatch, app_config):
+    """Zero providers: no requests, no results, no reports."""
+    for name in ('providerList', 'newznabProviderList', 'torrentRssProviderList', 'torznab_providers_list'):
+        app_config(name, [])
+
+    assert search.search_movie(FIGHT_CLUB) == ([], [])

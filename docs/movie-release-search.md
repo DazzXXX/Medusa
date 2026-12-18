@@ -57,6 +57,14 @@ unchanged.
 2. Without movie search, `t=search&q=<title> <year>`.
 3. Categories are the caps categories named "Movies…", else the standard `2000`.
 
+Results are parsed by `parse_results` rather than the providers' `parse` methods,
+which drop the GUID and the `imdb`/`tmdbid` attributes that identity matching needs.
+Query and attribute names follow the Newznab API and Torznab 1.3 specifications:
+`t=movie&imdbid=<7 digits without tt>`, result attribute `imdb` in the `newznab:attr`
+or `torznab:attr` namespace, and `<movie-search>` without `supportedParams` meaning
+the standard `q` and `imdbid`. `tmdbid` (query and attribute) is a Jackett/Prowlarr
+extension, used only when caps advertises it.
+
 HTTP failures, Newznab `<error>` responses and unparsable caps produce an `error`
 report for that provider; the search continues with the others. Messages never
 contain credentials. `releaseId` is the item GUID or link with `apikey`, `api_key`,
