@@ -92,6 +92,37 @@ from six import iteritems
             }
         ]
     },
+    {  # p2 - Built-in unwanted release filters
+        'config': {
+            'IGNORE_WORDS': [],
+            'REQUIRE_WORDS': [],
+        },
+        'series': {
+            'quality': HD1080p,
+        },
+        'results': [
+            {
+                'expected': True,
+                'name': 'Show.Name.S03E04.1080p.HDTV.h264-RlsGrp',
+                'quality': Quality.FULLHDTV,
+            },
+            {
+                'expected': False,  # sample
+                'name': 'Show.Name.S03E04.1080p.HDTV.h264-RlsGrp.sample',
+                'quality': Quality.FULLHDTV,
+            },
+            {
+                'expected': False,  # subfix
+                'name': 'Show.Name.S03E04.SUBFIX.1080p.HDTV.h264-RlsGrp',
+                'quality': Quality.FULLHDTV,
+            },
+            {
+                'expected': False,  # DVD extras
+                'name': 'Show.Name.S03E04.DVDEXTRAS.1080p.HDTV.h264-RlsGrp',
+                'quality': Quality.FULLHDTV,
+            },
+        ]
+    },
 ])
 def test_filter_results(p, app_config, create_search_result, search_provider, create_tvshow, create_tvepisode, caplog):
 
