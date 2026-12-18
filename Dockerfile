@@ -56,7 +56,11 @@ COPY --link *.py *.txt *.md *.toml *.cfg *.ini *.json *.lock \
     MANIFEST.in .codecov.yml .editorconfig .yarnrc ./
 
 EXPOSE 8081
-VOLUME /config /downloads /tv /anime
+VOLUME /config /downloads /tv /anime /movies
+
+# Override MEDUSA_HEALTHCHECK_URL when the web port, root or HTTPS setting changes.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=90s --retries=3 \
+  CMD wget -q -O /dev/null "${MEDUSA_HEALTHCHECK_URL:-http://127.0.0.1:8081/}" || exit 1
 ENTRYPOINT ["runscripts/init.docker"]
 
 # CI changes these on every build. Keep them after all filesystem layers.

@@ -140,6 +140,7 @@ The container listens on port `8081` and uses these volumes:
 | `/downloads` | Download location |
 | `/tv` | TV show library |
 | `/anime` | Anime library |
+| `/movies` | Movie library (movie support is in development) |
 
 Environment variables:
 
@@ -148,6 +149,9 @@ Environment variables:
 | `PUID` | User ID for file permissions |
 | `PGID` | Group ID for file permissions |
 | `TZ` | Optional timezone (for example `Etc/UTC`) |
+| `MEDUSA_HEALTHCHECK_URL` | URL the container healthcheck requests; change it if you set a different web port, web root or HTTPS (default `http://127.0.0.1:8081/`) |
+
+Without `PUID`/`PGID` the container runs Medusa as root, as earlier images did. Set them to run as an unprivileged user that owns your mounted folders. Ownership of `/app` and `/config` is only changed when it differs, so restarts stay fast.
 
 Minimal Docker Compose example:
 
@@ -168,6 +172,14 @@ services:
       - ./tv:/tv
       - ./anime:/anime
     restart: unless-stopped
+```
+
+To build and run the current checkout instead, use the `docker-compose.yml` in the repository root. It runs as UID/GID 1000 by default and stores data under `./docker-data`; override `PUID`, `PGID`, `MEDUSA_PORT` and the `MEDUSA_*` folder variables as needed:
+
+```bash
+docker compose up -d --build
+docker compose ps        # shows (healthy) once the web interface responds
+docker compose down
 ```
 
 A community-maintained alternative is available from [LinuxServer.io](https://hub.docker.com/r/linuxserver/medusa) (`lscr.io/linuxserver/medusa`). It currently publishes `amd64` and `arm64` images.

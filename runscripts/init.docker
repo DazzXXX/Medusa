@@ -32,8 +32,24 @@ then
   User gid:    $(id -g $DEFAULT_USER)
   -------------------------------------
   "
-  chown -R $DEFAULT_USER:$DEFAULT_GROUP /app
-  chown -R $DEFAULT_USER:$DEFAULT_GROUP /config
+  # Recursive chown is slow on large libraries; only fix ownership when it differs.
+  for dir in /app /config
+  do
+    if [ "$(stat -c %u:%g $dir)" != "$PUID:$PGID" ]
+    then
+      chown -R $DEFAULT_USER:$DEFAULT_GROUP $dir
+    fi
+  done
+
+  # Docker creates missing bind-mount folders as root. Take ownership only of
+  # empty, root-owned media folders; existing libraries are never changed.
+  for dir in /downloads /tv /anime /movies
+  do
+    if [ -d $dir ] && [ "$(stat -c %u $dir)" = "0" ] && [ -z "$(ls -A $dir)" ]
+    then
+      chown $DEFAULT_USER:$DEFAULT_GROUP $dir
+    fi
+  done
 
   exec su $DEFAULT_USER -s /bin/sh -c "python start.py --nolaunch --datadir /config"
 else

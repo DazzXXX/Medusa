@@ -32,3 +32,11 @@ lib/native/**/*.dylib
 .coverage
 .coverage.*
 htmlcov/
+
+# Secrets, agent notes and local compose state
+.env
+*.env
+CLAUDE.md
+AGENTS.md
+docker-compose*.yml
+docker-data/
