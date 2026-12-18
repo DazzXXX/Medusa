@@ -129,7 +129,41 @@
                         </div>
                     </aside>
                 </div>
-                <p class="movie-footnote">Movie downloads and importing are not available yet.</p>
+                <section class="movie-panel movie-release-search" aria-labelledby="movie-release-search-heading">
+                    <div class="movie-release-search-header">
+                        <h2 id="movie-release-search-heading">Find releases</h2>
+                        <button type="button" class="btn-medusa movie-button" :disabled="busy" @click="searchReleases">
+                            <span class="glyphicon glyphicon-search" aria-hidden="true" /> Search providers
+                        </button>
+                    </div>
+                    <p class="movie-muted">Searches enabled Newznab and Torznab providers. Every result explains why it matches, needs review, or was rejected.</p>
+                    <ul v-if="releaseReports.length" class="movie-provider-reports" aria-label="Provider results">
+                        <li v-for="report in releaseReports" :key="report.providerId" :class="`movie-provider-${report.status}`">
+                            <strong>{{ report.providerName }}</strong> <span class="movie-muted">{{ report.message }}</span>
+                        </li>
+                    </ul>
+                    <p v-if="releasesSearched && !releases.length" role="status" class="movie-muted">No releases found.</p>
+                    <table v-if="releases.length" class="movie-release-table">
+                        <thead>
+                            <tr><th scope="col">Decision</th><th scope="col">Release</th><th scope="col">Quality</th><th scope="col">Size</th><th scope="col">Provider</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="release in releases" :key="`${release.providerId}:${release.releaseId}`" :class="`movie-release-${release.status}`">
+                                <td><span class="movie-badge">{{ decisionLabels[release.status] }}</span></td>
+                                <td>
+                                    <span class="movie-release-title">{{ release.title }}</span>
+                                    <ul v-if="release.decision.reasons.length" class="movie-release-reasons">
+                                        <li v-for="reason in release.decision.reasons" :key="reason.code">{{ reason.message }}</li>
+                                    </ul>
+                                </td>
+                                <td>{{ release.qualityName || 'Unknown' }}</td>
+                                <td>{{ formatSize(release.size) }}</td>
+                                <td>{{ release.providerName }}<small v-if="release.seeders !== null" class="movie-muted"> · {{ release.seeders }} seeders</small></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </section>
+                <p class="movie-footnote">Sending releases to download clients and importing are not available yet.</p>
             </template>
             <template v-else>
                 <div v-if="!movies.length" role="status" class="movie-empty">
@@ -182,6 +216,8 @@ export default {
             config: { configured: false, roots: [], qualities: [] },
             settings: preferences(), token: '', query: '', year: '', showMetadataSettings: false,
             page: 1, total: 0, searchPage: 1, searched: false, removing: false,
+            releases: [], releaseReports: [], releasesSearched: false,
+            decisionLabels: { accepted: 'Match', review: 'Needs review', rejected: 'Rejected' },
             busy: false, loading: true, loadFailed: false, error: '', message: '', generation: 0,
             releaseKinds: { 1: 'Premiere', 2: 'Limited theatrical', 3: 'Theatrical', 4: 'Digital', 5: 'Physical', 6: 'TV' }
         };
@@ -223,6 +259,9 @@ export default {
             this.selected = null;
             this.removing = false;
             this.token = '';
+            this.releases = [];
+            this.releaseReports = [];
+            this.releasesSearched = false;
             try {
                 const id = this.$route.params.movieId;
                 const [config, result] = await Promise.all([
@@ -317,6 +356,22 @@ export default {
                 this.movie = data;
                 this.message = 'Movie metadata refreshed. Unsaved preferences have been kept in the form.';
             });
+        },
+        searchReleases() {
+            this.releasesSearched = false;
+            return this.perform(() => this.api.get(`movies/${this.movie.id}/releases`), data => {
+                this.releases = data.results;
+                this.releaseReports = data.providers;
+                this.releasesSearched = true;
+            });
+        },
+        formatSize(bytes) {
+            if (!bytes || bytes < 0) {
+                return 'Unknown';
+            }
+            const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+            const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+            return `${(bytes / (1024 ** exponent)).toFixed(exponent ? 1 : 0)} ${units[exponent]}`;
         },
         removeMovie() {
             return this.perform(() => this.api.delete(`movies/${this.movie.id}`), () => this.$router.push({ name: 'movies' }));
@@ -729,6 +784,83 @@ export default {
     background: none;
     font-size: 12px;
     text-decoration: underline;
+}
+
+.movie-release-search {
+    margin-top: 20px;
+}
+
+.movie-release-search-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+
+.movie-provider-reports {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin: 0 0 12px;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+}
+
+.movie-provider-error strong,
+.movie-release-rejected .movie-badge {
+    color: #e88b8b;
+}
+
+.movie-release-accepted .movie-badge {
+    color: #7dd3a3;
+    border-color: #467b5d;
+}
+
+.movie-release-review .movie-badge {
+    color: #e6c36a;
+}
+
+.movie-light .movie-provider-error strong,
+.movie-light .movie-release-rejected .movie-badge {
+    color: #a12f2f;
+}
+
+.movie-light .movie-release-accepted .movie-badge {
+    color: #24643f;
+}
+
+.movie-light .movie-release-review .movie-badge {
+    color: #7a5a00;
+}
+
+.movie-release-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.movie-release-table th,
+.movie-release-table td {
+    padding: 8px 6px;
+    border-bottom: 1px solid var(--movie-border);
+    text-align: left;
+    vertical-align: top;
+}
+
+.movie-release-title {
+    word-break: break-all;
+}
+
+.movie-release-rejected .movie-release-title {
+    color: var(--movie-muted);
+}
+
+.movie-release-reasons {
+    margin: 4px 0 0;
+    padding-left: 16px;
+    color: var(--movie-muted);
+    font-size: 12px;
 }
 
 .movie-footnote {

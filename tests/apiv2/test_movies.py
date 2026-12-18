@@ -10,7 +10,7 @@ from medusa import app as medusa_app, db, logger
 from medusa.common import Quality
 from medusa.databases.main_db import AddMovieLibrary
 from medusa.movies import config as movie_config
-from medusa.movies.models import MovieMetadata
+from medusa.movies.models import MovieMetadata, QualityProfile
 from medusa.movies.repository import MovieRepository
 from medusa.server.api.v2 import movies
 
@@ -232,3 +232,47 @@ def test_failed_removal_rolls_back_children_and_retries(library):
     library.database.action('DROP TRIGGER reject_removal')
     library.remove(movie.id)
     assert library.list() == []
+
+
+@pytest.mark.gen_test
+async def test_release_search_returns_ranked_candidates_without_secrets(library, http_client, create_url, monkeypatch, requests_mock):
+    """Manual release search reports decisions and providers; download URLs and API keys stay server-side."""
+    from medusa.movies import search
+    from medusa.providers.nzb.newznab import NewznabProvider
+    movie = library.add(MovieMetadata(550, 'Fight Club', year=1999, imdb_id='tt0137523'),
+                        quality=QualityProfile(allowed=(Quality.FULLHDBLURAY,)))
+    provider = NewznabProvider('Indexer', url='https://indexer.test/', api_key='secret-key')
+    provider.enabled = True
+    monkeypatch.setattr(search, 'enabled_providers', lambda: [provider])
+    caps = ('<caps><searching><search available="yes"/><movie-search available="yes" supportedParams="q,imdbid"/></searching>'
+            '<categories><category id="2000" name="Movies"/></categories></caps>')
+    results = ('<rss><channel><item><title>Fight.Club.1999.1080p.BluRay.x264-GRP</title>'
+               '<link>https://indexer.test/getnzb/1.nzb?apikey=secret-key</link></item>'
+               '<item><title>Fight.Club.S01E01.1080p.WEB.h264-GRP</title>'
+               '<link>https://indexer.test/getnzb/2.nzb?apikey=secret-key</link></item></channel></rss>')
+    requests_mock.get('https://indexer.test/api', [{'text': caps}, {'text': results}])
+
+    response = await http_client.fetch(create_url('/movies/{0}/releases'.format(movie.id)))
+
+    assert b'secret-key' not in response.body
+    body = json.loads(response.body)
+    assert [(result['title'], result['status']) for result in body['results']] == [
+        ('Fight.Club.1999.1080p.BluRay.x264-GRP', 'accepted'), ('Fight.Club.S01E01.1080p.WEB.h264-GRP', 'rejected')]
+    assert body['results'][0]['qualityName'] == '1080p BluRay'
+    assert body['results'][0]['releaseId'] == 'https://indexer.test/getnzb/1.nzb?apikey='
+    assert 'downloadUrl' not in body['results'][0]
+    assert body['results'][1]['decision']['reasons'][0]['code'] == 'tv_release'
+    assert body['providers'] == [{'providerId': 'indexer', 'providerName': 'Indexer', 'status': 'ok', 'message': '2 results',
+                                  'query': 't=movie, cat=2000, imdbid=0137523'}]
+
+
+@pytest.mark.gen_test
+@pytest.mark.parametrize('method,path,code', [
+    ('GET', '/movies/missing/releases', 404), ('GET', '/movies/config/releases', 404),
+    ('POST', '/movies/missing/releases', 405), ('DELETE', '/movies/missing/releases', 405),
+])
+async def test_release_search_route_errors(library, http_client, create_url, requests_mock, method, path, code):
+    """Unknown movies and write methods fail before any provider request."""
+    response = await http_client.fetch(create_url(path), method=method, body='{}' if method == 'POST' else None, raise_error=False)
+    assert response.code == code
+    assert not requests_mock.called

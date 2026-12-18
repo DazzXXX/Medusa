@@ -46,6 +46,7 @@ or JWT authentication as other API v2 resources. JSON keys use camelCase.
 | `PATCH /movies/<uuid>` | Complete `{monitored, libraryRoot, quality}` preferences. No metadata or identity edits. |
 | `POST /movies/<uuid>` | `{action: "refresh"}`; synchronous metadata refresh. Download/search/import actions are rejected. |
 | `DELETE /movies/<uuid>` | 204 after removing library records. No file deletion parameters are accepted. |
+| `GET /movies/<uuid>/releases` | Synchronous manual release search; `{results, providers}`. See [Release search](movie-release-search.md). Other methods return 405. |
 | `GET /movies/config` | `{configured, roots, qualities}`; folder suggestions use existing root settings. No credential is returned. |
 | `PATCH /movies/config` | `{accessToken: "..."}`; returns only `{configured}`. |
 
@@ -74,6 +75,7 @@ share TV artwork storage. Missing posters and release dates have explicit fallba
 Movie pages use labelled native form controls, loading/error/status messages,
 keyboard-operable selection, and an inline removal confirmation.
 
-The next milestone is release parsing and provider search (#12493). Client
-submissions, safe importing, filesystem deletion policies, and automatic monitoring
-remain separate work; the UI does not report those operations as successful.
+Release parsing and manual provider search (#12493) are documented in
+[Release search](movie-release-search.md). Client submissions, safe importing,
+filesystem deletion policies, and automatic monitoring remain separate work; the UI
+does not report those operations as successful.

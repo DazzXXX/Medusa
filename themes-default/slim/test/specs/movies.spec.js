@@ -76,6 +76,45 @@ describe('Movie management', () => {
         expect(wrapper.find('label[for="movie-root"]').text()).toContain('folder');
     });
 
+    it('searches providers for releases and explains each decision', async () => {
+        const releases = {
+            results: [
+                { providerId: 'indexer', providerName: 'Indexer', releaseId: 'a', title: 'Fight.Club.1999.1080p.BluRay', status: 'accepted',
+                    qualityName: '1080p BluRay', size: 8589934592, seeders: null, decision: { reasons: [] } },
+                { providerId: 'jackett', providerName: 'Jackett', releaseId: 'b', title: 'Fight.Club.S01E01.1080p', status: 'rejected',
+                    qualityName: '', size: -1, seeders: 4, decision: { reasons: [{ code: 'tv_release', message: 'Release is a TV episode or season' }] } }
+            ],
+            providers: [
+                { providerId: 'indexer', providerName: 'Indexer', status: 'ok', message: '1 results' },
+                { providerId: 'tracker', providerName: 'Tracker', status: 'unsupported', message: 'Movie search requires a Newznab or Torznab provider' }
+            ]
+        };
+        api.get.mockImplementation(url => Promise.resolve({ data: { 'movies/config': config, 'movies/movie-uuid/releases': releases }[url] || movie }));
+        await open('movie', 'movie-uuid');
+        expect(wrapper.find('.movie-release-table').exists()).toBe(false);
+        await button(wrapper, 'Search providers').trigger('click');
+        await flush();
+        expect(api.get).toHaveBeenCalledWith('movies/movie-uuid/releases');
+        const rows = wrapper.findAll('.movie-release-table tbody tr');
+        expect(rows.length).toBe(2);
+        expect(rows.at(0).text()).toContain('Match');
+        expect(rows.at(0).text()).toContain('8.0 GB');
+        expect(rows.at(1).classes()).toContain('movie-release-rejected');
+        expect(rows.at(1).text()).toContain('Release is a TV episode or season');
+        expect(rows.at(1).text()).toContain('4 seeders');
+        expect(wrapper.find('.movie-provider-reports').text()).toContain('Movie search requires a Newznab or Torznab provider');
+    });
+
+    it('reports an empty release search and keeps provider errors visible', async () => {
+        const releases = { results: [], providers: [{ providerId: 'indexer', providerName: 'Indexer', status: 'error', message: 'Provider returned HTTP 503' }] };
+        api.get.mockImplementation(url => Promise.resolve({ data: { 'movies/config': config, 'movies/movie-uuid/releases': releases }[url] || movie }));
+        await open('movie', 'movie-uuid');
+        await button(wrapper, 'Search providers').trigger('click');
+        await flush();
+        expect(wrapper.text()).toContain('No releases found.');
+        expect(wrapper.find('.movie-provider-error').text()).toContain('Provider returned HTTP 503');
+    });
+
     it('shows duplicate-add errors and keeps the selection for correction', async () => {
         api.post.mockRejectedValue({ response: { status: 409, data: { error: 'This movie is already in your library' } } });
         await open('addMovie');

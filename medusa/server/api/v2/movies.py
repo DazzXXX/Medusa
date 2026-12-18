@@ -14,6 +14,7 @@ from medusa.helpers.utils import to_camel_case
 from medusa.movies.metadata import MovieMetadataClient, MovieMetadataError, MovieNotFound, MovieRateLimited
 from medusa.movies.models import QualityProfile
 from medusa.movies.repository import MovieIdentityConflict, MovieRepository
+from medusa.movies.search import search_movie
 from medusa.movies.service import MovieLibrary
 from medusa.server.api.v2.base import BaseRequestHandler
 
@@ -108,11 +109,26 @@ def settings_payload(data):
     return dict(monitored=data['monitored'], library_root=os.path.normpath(root), quality=QualityProfile(**quality))
 
 
+def releases_payload(repository, movie_id):
+    """Search providers for one movie; download URLs and credentials are never returned."""
+    movie = repository.get(movie_id)
+    candidates, reports = search_movie(movie, others=repository.list())
+    results = []
+    for candidate in candidates:
+        data = asdict(candidate)
+        del data['download_url']
+        data['quality_name'] = Quality.qualityStrings.get(candidate.parsed.quality, '')
+        data['status'] = candidate.decision.status
+        results.append(data)
+    return {'results': results, 'providers': [asdict(report) for report in reports]}
+
+
 class MovieHandler(BaseRequestHandler):
     """Movie CRUD and synchronous metadata operations under existing API authentication."""
 
     name = 'movies'
     identifier = ('identifier', r'[A-Za-z0-9-]+')
+    path_param = ('path_param', r'releases')
     allowed_methods = ('GET', 'POST', 'PATCH', 'DELETE')
 
     def _body(self):
@@ -125,8 +141,12 @@ class MovieHandler(BaseRequestHandler):
         return value
 
     @movie_errors
-    def get(self, identifier=None):
-        """List a page, read details, search metadata, or inspect configuration."""
+    def get(self, identifier=None, path_param=None):
+        """List a page, read details, search metadata or releases, or inspect configuration."""
+        if path_param:
+            if identifier in ('config', 'search'):
+                return self._not_found('Movie not found')
+            return self._ok(api_payload(releases_payload(MovieRepository(), identifier)))
         if identifier == 'config':
             return self._ok({'configured': bool(app.MOVIE_TMDB_TOKEN), 'roots': app.ROOT_DIRS[1:] if app.ROOT_DIRS else [],
                              'qualities': [{'id': key, 'name': value} for key, value in Quality.qualityStrings.items()
@@ -149,8 +169,10 @@ class MovieHandler(BaseRequestHandler):
         return self._ok(api_payload({'results': [movie_payload(repository, movie) for movie in movies], 'total': total, 'page': page, 'limit': limit}))
 
     @movie_errors
-    def post(self, identifier=None):
+    def post(self, identifier=None, path_param=None):
         """Add a selected movie or explicitly refresh an existing movie's metadata."""
+        if path_param:
+            return self._method_not_allowed('Release search is read-only')
         data = self._body()
         repository = MovieRepository()
         if identifier:
@@ -170,9 +192,11 @@ class MovieHandler(BaseRequestHandler):
         return self._created(api_payload(movie_payload(repository, movie)), identifier=movie.id)
 
     @movie_errors
-    def patch(self, identifier=None):
+    def patch(self, identifier=None, path_param=None):
         """Save movie preferences or a write-only metadata credential."""
         global _client, _client_token
+        if path_param:
+            return self._method_not_allowed('Release search is read-only')
         data = self._body()
         if identifier == 'config':
             if set(data) != {'accessToken'} or not isinstance(data['accessToken'], str):
@@ -202,8 +226,10 @@ class MovieHandler(BaseRequestHandler):
         return self._ok(api_payload(movie_payload(repository, movie)))
 
     @movie_errors
-    def delete(self, identifier=None):
+    def delete(self, identifier=None, path_param=None):
         """Remove the library entry only; refuse unsupported file deletion explicitly."""
+        if path_param:
+            return self._method_not_allowed('Release search is read-only')
         if not identifier or identifier in ('config', 'search'):
             return self._bad_request('Select a movie to remove')
         if self.request.body or set(self.request.arguments) - {'api_key'}:
