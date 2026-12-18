@@ -256,12 +256,22 @@ async def test_release_search_returns_ranked_candidates_without_secrets(library,
 
     assert b'secret-key' not in response.body
     body = json.loads(response.body)
-    assert [(result['title'], result['status']) for result in body['results']] == [
-        ('Fight.Club.1999.1080p.BluRay.x264-GRP', 'accepted'), ('Fight.Club.S01E01.1080p.WEB.h264-GRP', 'rejected')]
-    assert body['results'][0]['qualityName'] == '1080p BluRay'
-    assert body['results'][0]['releaseId'] == 'https://indexer.test/getnzb/1.nzb?apikey='
-    assert 'downloadUrl' not in body['results'][0]
-    assert body['results'][1]['decision']['reasons'][0]['code'] == 'tv_release'
+    common = {'providerId': 'indexer', 'providerName': 'Indexer', 'protocol': 'nzb', 'size': -1, 'pubdate': None,
+              'seeders': None, 'leechers': None, 'imdbId': None, 'tmdbId': None}
+    assert body['results'] == [
+        dict(common, releaseId='https://indexer.test/getnzb/1.nzb?apikey=', title='Fight.Club.1999.1080p.BluRay.x264-GRP',
+             qualityName='1080p BluRay', status='accepted',
+             parsed={'name': 'Fight.Club.1999.1080p.BluRay.x264-GRP', 'title': 'fight club', 'year': 1999,
+                     'quality': Quality.FULLHDBLURAY, 'isTv': False},
+             decision={'status': 'accepted', 'reasons': [], 'qualityRank': 1, 'preferredWords': []}),
+        dict(common, releaseId='https://indexer.test/getnzb/2.nzb?apikey=', title='Fight.Club.S01E01.1080p.WEB.h264-GRP',
+             qualityName='1080p WEB-DL', status='rejected',
+             parsed={'name': 'Fight.Club.S01E01.1080p.WEB.h264-GRP', 'title': 'fight club', 'year': None,
+                     'quality': Quality.FULLHDWEBDL, 'isTv': True},
+             decision={'status': 'rejected', 'qualityRank': 0, 'preferredWords': [], 'reasons': [
+                 {'code': 'tv_release', 'status': 'rejected', 'message': 'Release is a TV episode or season'},
+                 {'code': 'quality_not_allowed', 'status': 'rejected', 'message': '1080p WEB-DL is not an allowed quality'}]}),
+    ]
     assert body['providers'] == [{'providerId': 'indexer', 'providerName': 'Indexer', 'status': 'ok', 'message': '2 results',
                                   'query': 't=movie, cat=2000, imdbid=0137523'}]
 
@@ -269,10 +279,11 @@ async def test_release_search_returns_ranked_candidates_without_secrets(library,
 @pytest.mark.gen_test
 @pytest.mark.parametrize('method,path,code', [
     ('GET', '/movies/missing/releases', 404), ('GET', '/movies/config/releases', 404),
-    ('POST', '/movies/missing/releases', 405), ('DELETE', '/movies/missing/releases', 405),
+    ('POST', '/movies/missing/releases', 405), ('PATCH', '/movies/missing/releases', 405),
+    ('DELETE', '/movies/missing/releases', 405),
 ])
 async def test_release_search_route_errors(library, http_client, create_url, requests_mock, method, path, code):
     """Unknown movies and write methods fail before any provider request."""
-    response = await http_client.fetch(create_url(path), method=method, body='{}' if method == 'POST' else None, raise_error=False)
+    response = await http_client.fetch(create_url(path), method=method, body='{}' if method in ('POST', 'PATCH') else None, raise_error=False)
     assert response.code == code
     assert not requests_mock.called
